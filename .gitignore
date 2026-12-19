@@ -1,0 +1,18 @@
+Sidecar.app
+旁注.app
+/Sidecar.zip
+DerivedData/
+.DS_Store
+xcuserdata/
+*.xcuserstate
+
+# Local development notes
+/Note_????????_??????_*.md
+
+# Local credentials and signing keys
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.key
