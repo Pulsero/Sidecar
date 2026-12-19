@@ -1,0 +1,73 @@
+name: Build Sidecar
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build a universal macOS app
+        run: |
+          xcodebuild -project Sidecar.xcodeproj -scheme Sidecar \
+            -configuration Release -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/build" \
+            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build
+
+      - name: Package and verify Sidecar
+        run: |
+          app="$RUNNER_TEMP/build/Build/Products/Release/Sidecar.app"
+          ditto -c -k --keepParent "$app" Sidecar.zip
+          ditto -x -k Sidecar.zip "$RUNNER_TEMP/unpacked"
+          app="$RUNNER_TEMP/unpacked/Sidecar.app"
+          architectures=$(lipo -archs "$app/Contents/MacOS/Sidecar")
+          for arch in arm64 x86_64; do
+            grep -qw "$arch" <<< "$architectures"
+          done
+          codesign --verify --strict "$app"
+          "$app/Contents/MacOS/Sidecar" --self-check
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sidecar-macOS
+          path: Sidecar.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Sidecar-macOS
+
+      - name: Publish the verified ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+            if ! grep -Fxq Sidecar.zip <<< "$assets"; then
+              gh release upload "$TAG" Sidecar.zip
+            fi
+          else
+            gh release create "$TAG" Sidecar.zip --verify-tag --title "Sidecar $TAG" --generate-notes
+          fi
